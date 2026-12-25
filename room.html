@@ -12,12 +12,12 @@
 <textarea id="draft" aria-label="Live answer" placeholder="Your practice answer appears here as you speak…"></textarea>
 <div class="bottom"><div class="row"><button id="start"><svg width="19" height="20" viewBox="0 0 20 22" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="1" width="6" height="13" rx="3"/><path d="M3 10a7 7 0 0 0 14 0M10 17v4M6 21h8"/></svg>Start dictation</button><button id="stop">Stop mic</button><button id="clear">Next question</button></div><select id="lang" aria-label="Language"><option value="en-IN">English (India)</option><option value="en-US">English (US)</option><option value="te-IN">Telugu (if supported)</option></select>
 <select id="pace" aria-label="Text timing"><option value="steady">Steady text</option><option value="final">Final phrases only</option><option value="fast">Instant preview</option></select>
-</div><details><summary>Technical vocabulary</summary>
+</div><details><summary>Technical vocabulary · Adobe &amp; data tools</summary>
 <label for="terms">Terms to recognize (comma separated)</label>
-<input id="terms" value="Tableau, SQL, Power BI, Snowflake, Azure, Databricks, AEP, AJO, CJA">
+<input id="terms" value="Adobe Journey Optimizer, Adobe Experience Platform, Adobe Analytics, Adobe Experience Manager, Customer Journey Analytics, Journey Optimizer, Real-Time CDP, AEM, XDM, Tableau, SQL, Power BI, Snowflake, Azure, Databricks, AEP, AJO, CJA">
 <label for="fixes">Optional corrections · one per line</label>
 <textarea id="fixes" style="min-height:78px;font-size:16px" rows="2" placeholder="Example: table low = Tableau"></textarea>
-<footer>Only add corrections for repeated mistakes. They replace every matching phrase. Vocabulary stays in this tab. Change before starting the mic.</footer></details>
+<footer>Only add corrections for repeated mistakes. They replace every matching phrase. Settings are saved in this browser. Change before starting the mic.</footer></details>
 <footer>Edits appear live. Room links last 2 hours. Get consent before dictation. Your browser may process audio online.</footer></section>
 <section id="viewer" hidden><div class="bar">Trainer notes<button id="size">Larger text</button></div><p id="answer">Waiting for your trainer.</p></section>
 <footer>TechHouse · Guided practice only. Let everyone know coaching is active.</footer></main>
@@ -50,6 +50,11 @@ if(cfg.trainer){
  $('role').textContent='TRAINER';$('title').textContent='Practice studio';$('panel').hidden=false;$('link').value=cfg.link
  $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(cfg.link);$('copy').textContent='Link copied'}catch{$('link').focus();$('link').select()}}
  $('preview').onclick=()=>window.open('/#'+cfg.key,'_blank','noopener')
+ for(const field of ['terms','fixes']){
+ const el=$(field),key='techhouse.voice.v2.'+field
+ try{let stored=localStorage.getItem(key);if(stored!==null)el.value=stored}catch{}
+ el.onchange=()=>{try{localStorage.setItem(key,el.value)}catch{}}
+ }
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition
  let settle,stopGuard,hints=true
  const options=()=>['pace','terms','fixes'].map($)
@@ -71,24 +76,75 @@ if(cfg.trainer){
 
  if(!SR){$('mic').textContent='Open in Chrome or type below.';return}
  let r=rec=new SR(),base=d.value.trim(),error=''
- r.lang=$('lang').value;r.continuous=true;r.interimResults=true
+ r.lang=$('lang').value;r.continuous=true;r.interimResults=true;r.maxAlternatives=4
  const terms=($('terms').value||'').split(',').map(x=>x.trim()).filter(Boolean).slice(0,40)
  const rules=($('fixes').value||'').split('\n').map(line=>line.split('=').map(x=>x.trim())).filter(a=>a.length===2&&a[0]&&a[1]).slice(0,30)
  const map=new Map([...terms.map(x=>[x,x]),...rules].map(([a,b])=>[a.toLowerCase(),b]))
+ const norm=t=>t.toLowerCase().replace(/[^a-z0-9]+/g,'')
+ const aliases=new Map()
+ for(const t of terms){
+ const lower=t.toLowerCase()
+ if(/^[A-Z]{3,5}$/.test(t)) for(const sep of [' ','. ','.','-'])aliases.set(lower.split('').join(sep),t)
+ if(lower.includes('optimizer'))aliases.set(lower.replace('optimizer','optimiser'),t)
+ if(lower.includes('adobe '))for(const alt of ['adobi','adobey','a dobe','a do bee','a dobby','adoby','adobe e']){aliases.set(lower.replace('adobe',alt),t);aliases.set(lower.replace('adobe',alt).replace('optimizer','optimiser'),t)}
+ if(lower==='adobe journey optimizer')for(const alt of ['adobe journey optimize her','adobe journey optimizar','adobe journey opti miser','adobe journey opti mizer'])aliases.set(alt,t)
+ }
+ for(const [k,v] of aliases)if(!map.has(k))map.set(k,v)
  const keys=[...map.keys()].sort((a,b)=>b.length-a.length).map(x=>x.replace(/[.*+?^$()|[\]\\]/g,'\\$&'))
  const pattern=keys.length?new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.join('|')+')(?![\\p{L}\\p{N}])','giu'):null
- const clean=t=>pattern?t.replace(pattern,m=>map.get(m.toLowerCase())||m):t
+ const exact=t=>pattern?t.replace(pattern,m=>map.get(m.toLowerCase())||m):t
+ const phrases=terms.map(t=>[t,t.toLowerCase().split(/\s+/)]).filter(([,w])=>w.length>=3&&w.length<=7)
+ function near(a,b){
+ if(Math.abs(a.length-b.length)>1||a.length<4||a[0]!==b[0])return false
+ let i=0,j=0,n=0
+ while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue}
+ if(++n>1)return false
+ if(a.length>=b.length)i++
+ if(a.length<=b.length)j++}
+ return n+a.length-i+b.length-j<=1
+ }
+ function clean(text){
+ let out=exact(text.replace(/\s+/g,' ')),tokens=out.split(' ')
+ for(let i=0;i<tokens.length;i++)for(const [term,words] of phrases){
+ if(i+words.length>tokens.length)continue
+ let diff=0
+ for(let j=0;j<words.length;j++){
+ const a=norm(tokens[i+j]),b=norm(words[j])
+ if(a!==b)diff+=near(a,b)?1:2
+ if(diff>1)break
+ }
+ if(diff===1){
+ const segment=tokens.slice(i,i+words.length).join(' ')
+ if(/^[a-zA-Z -]+[.,!?]?$/.test(segment))tokens.splice(i,words.length,...(term+(segment.match(/[.,!?]$/)||[''])[0]).split(' '))
+ }
+ }
+ return tokens.join(' ')
+ }
+ function choose(item){
+ let best=item[0].transcript.trim()
+ if(!item.isFinal||item.length<2)return best
+ const a=best.split(/\s+/)
+ for(const alt of Array.from(item).slice(1)){
+ if(alt.confidence&&item[0].confidence-alt.confidence>0.18)continue
+ const b=alt.transcript.trim().split(/\s+/)
+ if(a.length!==b.length)continue
+ let pos=a.findIndex((v,i)=>norm(v)!==norm(b[i]))
+ if(pos<0||!a.every((v,i)=>pos===i||norm(v)===norm(b[i])))continue
+ if(phrases.some(([,w])=>w.some((word,k)=>pos>=k&&w.every((v,j)=>norm(b[pos-k+j]||'')===norm(v)))))return alt.transcript.trim()
+ }
+ return best
+ }
  const mode=$('pace').value
  let used=false
  if(hints&&terms.length&&'phrases' in r&&window.SpeechRecognitionPhrase){
- try{r.phrases=terms.map(t=>new window.SpeechRecognitionPhrase(t,2));used=true}catch{hints=false}}
+ try{r.phrases=terms.map(t=>new window.SpeechRecognitionPhrase(t,3));used=true}catch{hints=false}}
  options().forEach(x=>x.disabled=true)
  r.onstart=()=>{active=true;watch();$('mic').textContent='Listening · '+(used?'vocabulary hints enabled':'browser recognition')+' · preview below';d.readOnly=true}
  r.onresult=e=>{
  attempts=0;if(wanted)watch();clearTimeout(settle)
  const final=[],partial=[]
  for(const item of Array.from(e.results)){
- const txt=item[0].transcript.trim()
+ const txt=choose(item)
  if(txt)(item.isFinal?final:partial).push(txt)
  }
  const render=parts=>[base,clean([...final,...parts].join(' '))].filter(Boolean).join(' ').slice(-15000)
