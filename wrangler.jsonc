@@ -1,0 +1,10 @@
+{
+  "name": "techhouse-practice",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2025-10-24",
+  "d1_databases": [
+    {
+      "binding": "DB"
+    }
+  ]
+}

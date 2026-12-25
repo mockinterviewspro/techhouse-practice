@@ -1,0 +1,125 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TechHouse | Mock interview</title>
+<style>
+*{box-sizing:border-box}body{background:linear-gradient(130deg,#e1f5ef,#eff3fb);min-height:100vh;color:#122f48;margin:0;font:17px/1.55 'Segoe UI',sans-serif}main{max-width:940px;margin:auto;padding:4vw 20px}header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}b{font-size:25px}em{color:#007568;font-style:normal}small{font-weight:700;letter-spacing:1.3px;color:#087166}article{background:white;border:1px solid #dce4ed;border-radius:18px;padding:clamp(16px,4vw,36px);margin:22px 0;box-shadow:0 10px 32px #12345209}h1{line-height:1.2;margin:9px 0 16px}button,select,input,textarea{font:inherit;padding:11px;border-radius:9px;border:1px solid #b4c6d5;margin:4px 0;max-width:100%}button{background:#143854;color:white;cursor:pointer;border:0;padding-inline:18px}button:hover{filter:brightness(1.18)}#start{background:#007769}#stop{background:#a03837}textarea,input{width:100%}textarea{font-size:22px;color:inherit;min-height:165px}#answer{white-space:pre-wrap;overflow-wrap:anywhere;font-size:clamp(23px,3vw,34px);line-height:1.48;max-height:56vh;overflow:auto}#status{color:#006458;font-weight:600}footer{font-size:15px;color:#526578}label{display:block;margin-top:14px;font-weight:600}[hidden]{display:none!important}
+</style>
+<main><header><b>Tech<em>House</em></b><small>MOCK INTERVIEW · GUIDED PRACTICE</small></header>
+<article><small id="role"></small><h1 id="title"></h1><div id="status" role="status"></div>
+<section id="panel" hidden>
+<p>Phone: join Meet once, use earphones and mute your Meet mic. Laptop: keep this page open in Chrome for dictation.</p>
+<label for="link">Candidate link · share only with your practice partner</label><input id="link" readonly>
+<button id="copy">Copy link</button> <button id="preview">Preview candidate view</button>
+<hr style="border:1px solid #edf3f7;margin:22px 0">
+<select id="lang"><option value="en-IN">English (India)</option><option value="en-US">English (US)</option><option value="te-IN">Telugu (if supported)</option></select>
+<select id="pace" aria-label="Text timing"><option value="steady">Steady text</option><option value="final">Final phrases only</option><option value="fast">Instant preview</option></select>
+<details><summary>Technical vocabulary</summary>
+<label for="terms">Terms to recognize (comma separated)</label>
+<input id="terms" value="Tableau, SQL, Power BI, Snowflake, Azure, Databricks, AEP, AJO, CJA">
+<label for="fixes">Optional corrections · one per line</label>
+<textarea id="fixes" style="min-height:78px;font-size:16px" rows="2" placeholder="Example: table low = Tableau"></textarea>
+<footer>Only add corrections for repeated mistakes. They replace every matching phrase. Vocabulary stays in this tab. Change before starting the mic.</footer></details>
+<button id="start">Start dictation</button> <button id="stop">Stop mic</button> <button id="clear">Next question</button> <button id="end">End room</button>
+<div id="mic"></div>
+<label for="draft">Live answer · edits are shared immediately</label>
+<textarea id="draft" placeholder="Type here to test the connection, or start dictating."></textarea>
+<footer>Speech recognition may send audio to your browser provider. Get consent first. Use sample answers only. Links expire after 120 minutes.</footer></section>
+<section id="viewer" hidden><p id="answer">Waiting for your trainer…</p><button id="size">Larger text</button></section></article>
+<footer>Practice only · The interviewer should know that live coaching is active.</footer></main>
+<script>
+async function boot(){
+let key=location.hash.slice(1), trainer=!key,secret=''
+if(trainer){
+secret=crypto.randomUUID()
+key=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(secret))),b=>b.toString(16).padStart(2,'0')).join('')
+}
+const cfg={trainer,key,link:location.origin+'/#'+key},$=id=>document.getElementById(id),url='/data/'+cfg.key, d=$('draft'),statusLine=t=>$('status').textContent=t
+let shared=null,halt=()=>{},seen=Date.now(),sent=0,closed=false,active=false,rec,last='',busy=false
+async function sync(){
+ if(busy||closed)return
+ const payload=JSON.stringify({text:(shared??d.value).slice(-15000),live:active})
+ if(cfg.trainer&&payload===last&&Date.now()-sent<5000)return
+ busy=true
+ try{
+ let res=await fetch(url,cfg.trainer?{method:'POST',headers:{'X-Writer':secret},body:payload,signal:AbortSignal.timeout(3000)}:{cache:'no-store',signal:AbortSignal.timeout(3000)})
+ if(res.status===410){$('answer').textContent='';statusLine('Room closed or expired');clearInterval(timer);closed=true;halt();return}
+if(!res.ok)throw Error()
+ if(cfg.trainer){sent=Date.now();last=payload;statusLine('Room ready · keep this tab open')}
+ else{let data=await res.json(),a=$('answer'),t=data.text||'Waiting for your trainer…'
+ if(t!==a.textContent){seen=Date.now();a.textContent=t;a.scrollTop=a.scrollHeight}
+ statusLine(data.stale?'Trainer connection interrupted':!data.live?'Connected · dictation paused':Date.now()-seen>12000?'No new text · ask trainer to check mic':'Connected · listening')}
+ }catch{statusLine('Disconnected · check internet or start a new room')}
+ finally{busy=false}
+}
+if(cfg.trainer){
+ $('role').textContent='TRAINER';$('title').textContent='Coach a practice answer';$('panel').hidden=false;$('link').value=cfg.link
+ $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(cfg.link);$('copy').textContent='Copied'}catch{$('link').select()}}
+ $('preview').onclick=()=>window.open('/#'+cfg.key,'_blank','noopener')
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition
+ let settle,stopGuard,hints=true
+ const options=()=>['pace','terms','fixes'].map($)
+ function reset(){clearTimeout(settle);clearTimeout(stopGuard);shared=null;options().forEach(x=>x.disabled=false);active=false;$('lang').disabled=false;d.readOnly=false;$('start').disabled=false}
+ let wanted=false,retry,guard,attempts=0
+ function finish(){wanted=false;clearTimeout(retry);clearTimeout(guard);if(rec){rec.onresult=rec.onend=rec.onerror=rec.onstart=null;rec.abort();rec=null}reset();$('mic').textContent='Mic off · you can edit the text.'}
+ halt=finish; $('stop').onclick=()=>{
+ wanted=false;clearTimeout(retry);clearTimeout(guard)
+ if(!rec)return finish()
+ $('mic').textContent='Finishing the last words…'
+ stopGuard=setTimeout(finish,3000)
+ try{rec.stop()}catch{finish()}
+ }
+ $('clear').onclick=()=>{finish();d.value='';sync()}
+ $('start').onclick=()=>{if(closed)return;wanted=true;attempts=0;begin()}
+ function begin(){
+ if(!wanted||closed)return
+ function watch(){clearTimeout(guard);guard=setTimeout(()=>{if(rec===r&&wanted){r.abort();$('mic').textContent='No new words. Reconnecting…'}},20000)}
+
+ if(!SR){$('mic').textContent='Open in Chrome or type below.';return}
+ let r=rec=new SR(),base=d.value.trim(),error=''
+ r.lang=$('lang').value;r.continuous=true;r.interimResults=true
+ const terms=($('terms').value||'').split(',').map(x=>x.trim()).filter(Boolean).slice(0,40)
+ const rules=($('fixes').value||'').split('\n').map(line=>line.split('=').map(x=>x.trim())).filter(a=>a.length===2&&a[0]&&a[1]).slice(0,30)
+ const map=new Map([...terms.map(x=>[x,x]),...rules].map(([a,b])=>[a.toLowerCase(),b]))
+ const keys=[...map.keys()].sort((a,b)=>b.length-a.length).map(x=>x.replace(/[.*+?^$()|[\]\\]/g,'\\$&'))
+ const pattern=keys.length?new RegExp('(?<![\\p{L}\\p{N}])(?:'+keys.join('|')+')(?![\\p{L}\\p{N}])','giu'):null
+ const clean=t=>pattern?t.replace(pattern,m=>map.get(m.toLowerCase())||m):t
+ const mode=$('pace').value
+ let used=false
+ if(hints&&terms.length&&'phrases' in r&&window.SpeechRecognitionPhrase){
+ try{r.phrases=terms.map(t=>new window.SpeechRecognitionPhrase(t,2));used=true}catch{hints=false}}
+ options().forEach(x=>x.disabled=true)
+ r.onstart=()=>{active=true;watch();$('mic').textContent='Listening · '+(used?'vocabulary hints enabled':'browser recognition')+' · preview below';d.readOnly=true}
+ r.onresult=e=>{
+ attempts=0;if(wanted)watch();clearTimeout(settle)
+ const final=[],partial=[]
+ for(const item of Array.from(e.results)){
+ const txt=item[0].transcript.trim()
+ if(txt)(item.isFinal?final:partial).push(txt)
+ }
+ const render=parts=>[base,clean([...final,...parts].join(' '))].filter(Boolean).join(' ').slice(-15000)
+ d.value=render(partial);d.scrollTop=d.scrollHeight
+ if(mode==='steady'&&partial.length){
+ const words=partial.join(' ').split(/\s+/)
+ shared=render(words.slice(0,-3))
+ settle=setTimeout(()=>{shared=d.value;sync()},750)
+ }else shared=mode==='final'?render([]):d.value
+ if(!partial.length)sync()
+ }
+ r.onerror=e=>{error=e.error;if(used&&['phrases-not-supported','language-not-supported','service-not-allowed'].includes(error)){hints=false;error='aborted'}}
+ r.onend=()=>{
+ clearTimeout(guard);clearTimeout(settle);active=false;rec=null;if(mode==="final"&&shared!==null)d.value=shared;shared=null;sync()
+ if(wanted&&!closed&&['','aborted','no-speech','network'].includes(error)&&++attempts<=4){
+ $('mic').textContent='Restarting dictation…';retry=setTimeout(begin,error==='network'?2000:180);return}
+ finish();$('mic').textContent='Dictation paused '+(error||'')+'. Check microphone and internet, then press Start dictation.'}
+ $('start').disabled=true;$('lang').disabled=true
+ try{r.start()}catch{reset();$('mic').textContent='Retry or type below.'}
+ }
+}else{$('viewer').hidden=false;$('title').textContent='Live practice answer';$('role').textContent='CANDIDATE';$('size').onclick=()=>{$('answer').style.fontSize=$('answer').style.fontSize?'':'40px';$('size').textContent=$('answer').style.fontSize?'Normal text':'Larger text'}}
+const timer=setInterval(sync,850); sync()
+if(trainer){
+$('end').onclick=async()=>{halt();closed=true;clearInterval(timer);while(busy)await new Promise(r=>setTimeout(r,100))
+let r=await fetch(url,{method:'DELETE',headers:{'X-Writer':secret}})
+if(r.ok){$('panel').hidden=true;statusLine('Room closed. Reload to start a new session.')}else statusLine('Retry closing room')}
+}
+}
+boot()
+</script></html>
+
